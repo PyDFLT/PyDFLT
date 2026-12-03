@@ -318,13 +318,10 @@ class DifferentiableDecisionMaker(DecisionMaker):
 
         decisions_batch = None
         loss_is_pyepo = isinstance(self.loss_function, optModule)
-        # A predictor trained with the LP relaxation is tested on decisions of the original (integer) model
+        # With the LP relaxation, test decisions come from the original (integer) model via decide(), not from PyEPO
         test_with_opt_model = self.decision_model_str == "relax" and self.problem.mode == "test"
         if needs_decisions:
-            if test_with_opt_model:
-                self._solver_calls += batch_size
-                decisions_batch = self.problem.opt_model.solve_batch(predictions_batch)
-            elif loss_is_pyepo:
+            if loss_is_pyepo and not test_with_opt_model:
                 decisions_batch = self._get_pyepo_decisions(predictions_batch)
             else:
                 decisions_batch = self.decide(predictions_batch)

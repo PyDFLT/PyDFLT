@@ -19,7 +19,7 @@ class SFGEDecisionMaker(DecisionMaker):
 
     allowed_losses: ClassVar[list[str]] = ["objective", "regret", "relative_regret"]
 
-    allowed_decision_models: ClassVar[list[str]] = ["base", "quadratic", "scenario_based"]
+    allowed_decision_models: ClassVar[list[str]] = ["base", "relax", "quadratic", "scenario_based"]
 
     allowed_predictors: ClassVar[list[str]] = [
         "Normal",

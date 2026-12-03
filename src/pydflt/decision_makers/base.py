@@ -298,6 +298,8 @@ class DecisionMaker:
     ) -> dict[str, torch.Tensor]:
         """
         Makes decisions using the `self.decision_model` based on the provided predictions.
+        With `decision_model_str="relax"`, decisions in test mode come from the problem's original (integer)
+        optimization model, so the test regret is measured on feasible integer decisions.
 
         Args:
             predictions_batch (dict[str, torch.Tensor]): A dictionary of predicted parameters
@@ -308,6 +310,8 @@ class DecisionMaker:
         """
         batch_size = next(iter(predictions_batch.values())).shape[0]
         self._solver_calls += batch_size
+        if self.decision_model_str == "relax" and self.problem.mode == "test":
+            return self.problem.opt_model.solve_batch(predictions_batch)
         decisions_batch = self.decision_model.solve_batch(predictions_batch)
         return decisions_batch
 
