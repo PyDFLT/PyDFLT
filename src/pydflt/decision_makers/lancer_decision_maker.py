@@ -42,6 +42,7 @@ class LancerDecisionMaker(DecisionMaker):
 
     allowed_decision_models: ClassVar[list[str]] = [
         "base",
+        "relax",
     ]
 
     allowed_predictors: ClassVar[list[str]] = [

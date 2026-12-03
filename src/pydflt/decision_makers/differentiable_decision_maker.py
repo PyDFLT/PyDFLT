@@ -80,7 +80,7 @@ class DifferentiableDecisionMaker(DecisionMaker):
         "smooth",
     ]
 
-    allowed_decision_models: ClassVar[list[str]] = ["base", "quadratic", "scenario_based"]
+    allowed_decision_models: ClassVar[list[str]] = ["base", "relax", "quadratic", "scenario_based"]
 
     allowed_predictors: ClassVar[list[str]] = [
         "LinearSKL",
@@ -292,7 +292,7 @@ class DifferentiableDecisionMaker(DecisionMaker):
             "grad_norm": grad_norm,
         }
 
-        evaluate_metrics = ["mse", "mae"] if self.decision_model_str == "base" else []
+        evaluate_metrics = ["mse", "mae"] if self.decision_model_str in ["base", "relax"] else []
         if self.loss_function_str in ["objective", "regret", "smooth"]:
             evaluate_metrics.extend(["objective", "abs_regret", "rel_regret", "sym_rel_regret"])
         eval_dict = self.problem.evaluate(
@@ -318,8 +318,10 @@ class DifferentiableDecisionMaker(DecisionMaker):
 
         decisions_batch = None
         loss_is_pyepo = isinstance(self.loss_function, optModule)
+        # With the LP relaxation, test decisions come from the original (integer) model via decide(), not from PyEPO
+        test_with_opt_model = self.decision_model_str == "relax" and self.problem.mode == "test"
         if needs_decisions:
-            if loss_is_pyepo:
+            if loss_is_pyepo and not test_with_opt_model:
                 decisions_batch = self._get_pyepo_decisions(predictions_batch)
             else:
                 decisions_batch = self.decide(predictions_batch)
@@ -330,7 +332,7 @@ class DifferentiableDecisionMaker(DecisionMaker):
             predictions_batch=predictions_batch,
             metrics=metrics,
         )
-        if loss_is_pyepo and decisions_batch is not None:
+        if loss_is_pyepo and not test_with_opt_model and decisions_batch is not None:
             if self.problem.cache_at_val:
                 batch_results["solver_calls"] = 0
             elif self.problem.pyepo_solve_ratio < 1:

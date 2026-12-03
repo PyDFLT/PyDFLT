@@ -116,8 +116,9 @@ class DecisionMaker:
                 (e.g., 'MLP', 'Normal', 'LinearSKL'). Must be a key in `IMPLEMENTED_PREDICTORS`
                 and present in `self.allowed_predictors`. Defaults to 'linear'.
             decision_model_str (str, optional): Identifier for the decision model strategy.
-                'base' uses a copy of the problem's optimization model. Other values like
-                'quadratic' or 'scenario_based' create variants. Must be in `self.allowed_decision_models`.
+                'base' uses a copy of the problem's optimization model. 'relax' uses a copy with all integer
+                variables made continuous (Gurobi models only). Other values like 'quadratic' or 'scenario_based'
+                create variants. Must be in `self.allowed_decision_models`.
                 Defaults to 'base'.
             loss_function_str (str, optional): Identifier for the loss function to be used
                 during training. Must be in `self.allowed_losses`. Defaults to 'objective'.
@@ -297,6 +298,8 @@ class DecisionMaker:
     ) -> dict[str, torch.Tensor]:
         """
         Makes decisions using the `self.decision_model` based on the provided predictions.
+        With `decision_model_str="relax"`, decisions in test mode come from the problem's original (integer)
+        optimization model, so the test regret is measured on feasible integer decisions.
 
         Args:
             predictions_batch (dict[str, torch.Tensor]): A dictionary of predicted parameters
@@ -307,6 +310,8 @@ class DecisionMaker:
         """
         batch_size = next(iter(predictions_batch.values())).shape[0]
         self._solver_calls += batch_size
+        if self.decision_model_str == "relax" and self.problem.mode == "test":
+            return self.problem.opt_model.solve_batch(predictions_batch)
         decisions_batch = self.decision_model.solve_batch(predictions_batch)
         return decisions_batch
 
@@ -551,12 +556,18 @@ class DecisionMaker:
         Initializes the decision model (`self.decision_model`).
 
         Based on `self.decision_model_str`, this method either creates a copy of the problem's true optimization model
-        or creates a specified variant (e.g., quadratic, SAA) using methods from the problem's optimization model.
+        or creates a specified variant (e.g., LP relaxation, quadratic, SAA) using methods from the problem's optimization
+        model.
         Reference to the quadratic and SAA variants: Sufficient Decision Proxies for Decision-Focused Learning.
         Noah Schutte, Grigorii Veviurko, Krzysztof Postek, Neil Yorke-Smith. https://doi.org/10.48550/arXiv.2505.03953
         """
         if self.decision_model_str == "base":
             self.decision_model = self.problem.opt_model.create_copy()
+        elif self.decision_model_str == "relax":
+            self.decision_model = self.problem.opt_model.create_copy()
+            if not hasattr(self.decision_model, "relax_in_place"):
+                raise ValueError(f"Decision model 'relax' is not supported for {type(self.decision_model).__name__}.")
+            self.decision_model.relax_in_place()
         elif self.decision_model_str == "quadratic":
             self.decision_model = self.problem.opt_model.create_quadratic_variant()
         elif self.decision_model_str == "scenario_based":
