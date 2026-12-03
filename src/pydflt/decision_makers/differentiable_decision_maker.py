@@ -16,6 +16,7 @@ from pyepo.func.utlis import _cache_in_pass, _solve_in_pass, _solve_or_cache
 from pydflt.decision_makers.base import DecisionMaker
 from pydflt.problem import Problem
 from pydflt.utils.cave import InnerConeAlignedCosine
+from pydflt.utils.contrastive import NCE, ContrastiveMAP
 from pydflt.utils.lava import LAVA
 
 PYEPO_LOSS_FUNCTIONS = {
@@ -25,11 +26,19 @@ PYEPO_LOSS_FUNCTIONS = {
     "implicitMLE": implicitMLE,
     "blackboxOpt": blackboxOpt,
     "negativeIdentity": negativeIdentity,
+    "NCE": NCE,
+    "contrastiveMAP": ContrastiveMAP,
 }
 """
 Mapping of PyEPO loss function names to their corresponding implementations.
 These are differentiable loss functions designed for end-to-end learning in
 optimization problems.
+"""
+
+CONTRASTIVE_LOSSES = ["NCE", "contrastiveMAP"]
+"""
+PyEPO losses that contrast the optimal decision against a pool of feasible solutions. They always need
+a solution pool, which is initialized from the optimal decisions in the problem.
 """
 
 
@@ -42,6 +51,7 @@ class DifferentiableDecisionMaker(DecisionMaker):
     Supports multiple loss functions including:
     - Traditional losses: MSE, objective, regret
     - PyEPO differentiable losses: SPOPlus, perturbedOpt, perturbedFenchelYoung, etc.
+    - PyEPO contrastive losses: NCE, contrastiveMAP (using the problem's solution pool)
     - Smooth loss for quadratic decision models
 
     Attributes:
@@ -64,6 +74,8 @@ class DifferentiableDecisionMaker(DecisionMaker):
         "implicitMLE",
         "blackboxOpt",
         "negativeIdentity",
+        "NCE",
+        "contrastiveMAP",
         "smooth",
     ]
 
@@ -188,7 +200,8 @@ class DifferentiableDecisionMaker(DecisionMaker):
         else:
             self.loss_function = PYEPO_LOSS_FUNCTIONS[self.loss_function_str](self.decision_model)
             if isinstance(self.loss_function, optModule):
-                if self.problem.pyepo_solve_ratio < 1:
+                if self.problem.pyepo_solve_ratio < 1 or self.loss_function_str in CONTRASTIVE_LOSSES:
+                    # Contrastive losses always need a solution pool, also without caching
                     self.problem.ensure_solution_pool()
                     self.loss_function.solve_ratio = self.problem.pyepo_solve_ratio
                     self.loss_function.solpool = self.problem.solution_pool
@@ -257,7 +270,7 @@ class DifferentiableDecisionMaker(DecisionMaker):
         batch_size = data_batch["features"].shape[0]
         if self.loss_function_str in ["objective", "regret", "smooth"]:
             batch_solver_calls = batch_size
-        elif self.loss_function_str == "SPOPlus":
+        elif self.loss_function_str == "SPOPlus" or self.loss_function_str in CONTRASTIVE_LOSSES:
             batch_solver_calls = self.problem.pyepo_solve_ratio * batch_size
         else:
             batch_solver_calls = 0
@@ -389,7 +402,7 @@ class DifferentiableDecisionMaker(DecisionMaker):
             return self.loss_function(predictions)
 
         optimal_decisions = self.dict_to_decisions(data_batch, use_optimal=True)
-        if self.loss_function_str == "perturbedFenchelYoung":
+        if self.loss_function_str == "perturbedFenchelYoung" or self.loss_function_str in CONTRASTIVE_LOSSES:
             return self.loss_function(predictions, optimal_decisions)
 
         if self.loss_function_str == "SPOPlus":
