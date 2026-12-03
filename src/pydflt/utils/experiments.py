@@ -1,4 +1,5 @@
 import copy
+import time
 from typing import Any
 
 from optuna.trial import Trial
@@ -20,6 +21,11 @@ def run(config: dict[str, Any], optuna_trial: Trial | None = None) -> float:
     sets up the decision maker, and finally runs the experiment using the Runner.
     It also sets global random seeds if specified in the configuration.
 
+    Time spent before the main run counts towards the runner's time budget (`timeout_seconds` and time-based
+    early stopping) and is logged at epoch 0: `prerunner_time` (the pretraining run) and `init_time` (the
+    decision maker's initialization, recorded when `track_init_time` is set in its config). When the problem is
+    created with `track_time`, `problem_init_time` is logged as well, but not counted in the budget.
+
     Args:
         config (dict[str, Any]): A dictionary containing the full configuration for the experiment,
                                  including details for 'model', 'data', 'problem', 'decision_maker',
@@ -37,6 +43,7 @@ def run(config: dict[str, Any], optuna_trial: Trial | None = None) -> float:
     problem = Problem(data_dict=data_dict, opt_model=model, **config["problem"])
     decision_maker, config["decision_maker"] = make_decision_maker(problem=problem, **config["decision_maker"])
 
+    prerunner_time = None
     if config.get("pretraining") is not None:
         assert "decision_maker" in config["pretraining"], "Pretraining requires a decision maker to be specified."
         assert "runner" in config["pretraining"], "Pretraining requires a runner to be specified."
@@ -44,11 +51,23 @@ def run(config: dict[str, Any], optuna_trial: Trial | None = None) -> float:
         pretrainer = DifferentiableDecisionMaker(problem, seed=decision_maker_seed, **config["pretraining"]["decision_maker"])
         runner_seed = config["runner"].get("seed", None)
         prerunner = Runner(decision_maker=pretrainer, config=config, seed=runner_seed, **config["pretraining"]["runner"])
-        prerunner.run()
+        prerunner.run(skip_test=True)
+        prerunner_time = time.perf_counter() - prerunner.start_time
         state_dict = pretrainer.best_predictor.state_dict()
         decision_maker.predictor.load_state_dict(state_dict)
 
-    runner = Runner(decision_maker=decision_maker, config=config, **config["runner"])
+    init_time = decision_maker.init_time
+    start_time = None
+    if prerunner_time is not None or init_time is not None:
+        start_time = time.perf_counter() - (prerunner_time or 0.0) - (init_time or 0.0)
+
+    runner = Runner(decision_maker=decision_maker, config=config, start_time=start_time, **config["runner"])
+
+    time_metrics = {"prerunner_time": prerunner_time, "init_time": init_time, "problem_init_time": problem.init_time}
+    time_metrics = {key: value for key, value in time_metrics.items() if value is not None}
+    if time_metrics:
+        runner.logger.log_epoch_results([time_metrics], epoch_num=0)
+
     best_validation_results = runner.run(optuna_trial=optuna_trial)
 
     return best_validation_results
