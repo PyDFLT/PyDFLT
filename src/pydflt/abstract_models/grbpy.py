@@ -178,6 +178,83 @@ class GRBPYModel(OptimizationModel):
 
         return tensor_decisions_batch
 
+    def solve_batch_sensitivity(self, data_batch: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+        """
+        Computes objective-coefficient sensitivity ranges of the LP relaxation for a batch of data.
+
+        For each instance, the LP relaxation of the model is solved with the instance's parameters, and for every
+        decision variable the range [SAObjLow, SAObjUp] is returned: the interval in which that variable's
+        objective coefficient can vary (all else fixed) without changing the optimal basis. The model must have a
+        single decision variable (vector), so that the ranges align with the predicted cost vector. Lazy
+        constraints are not added during these solves.
+
+        Args:
+            data_batch (dict[str, torch.Tensor]): A dictionary containing input data for the optimization,
+                                                  including predicted parameters and extra parameters.
+
+        Returns:
+            dict[str, torch.Tensor]: A dictionary with keys 'sensitivity_lb' and 'sensitivity_ub', each of shape
+                (batch_size, num_vars). Unbounded ends are -inf or +inf.
+        """
+        assert all(key in data_batch for key in self.all_param_names), "data_batch must contain param_names!"
+        assert len(self.var_names) == 1, "Sensitivity ranges require a model with a single decision variable."
+
+        lower_bounds, upper_bounds = [], []
+        batch_size = len(data_batch[self.all_param_names[0]])
+        device_data = data_batch[self.all_param_names[0]].device
+        iterator = tqdm(range(batch_size), desc="Sensitivity", leave=False) if self.verbose else range(batch_size)
+        for i in iterator:
+            params_i = [data_batch[key][i].detach().cpu().numpy() for key in self.all_param_names]
+            lower_i, upper_i = self._get_sensitivity_sample(*params_i)
+            lower_bounds.append(lower_i)
+            upper_bounds.append(upper_i)
+
+        return {
+            "sensitivity_lb": torch.from_numpy(np.stack(lower_bounds, axis=0)).to(torch.float32).to(device_data),
+            "sensitivity_ub": torch.from_numpy(np.stack(upper_bounds, axis=0)).to(torch.float32).to(device_data),
+        }
+
+    def _decision_var_names(self) -> list[str]:
+        """
+        Returns the Gurobi names of the entries of the (single) decision variable, in decision-vector order.
+        Auxiliary variables of the model (e.g. flow or ordering variables) are not included.
+        """
+        decision_vars = self.vars_dict[self.var_names[0]]
+        if isinstance(decision_vars, gp.MVar):
+            decision_vars = decision_vars.tolist()
+        elif isinstance(decision_vars, dict):
+            decision_vars = list(decision_vars.values())
+        elif isinstance(decision_vars, gp.Var):
+            decision_vars = [decision_vars]
+        self.gp_model.update()
+        return [var.VarName for var in decision_vars]
+
+    def _get_sensitivity_sample(self, *params_i_np: np.ndarray, quiet: bool = True) -> tuple[np.ndarray, np.ndarray]:
+        """
+        Solves the LP relaxation of one instance and returns the objective-coefficient sensitivity ranges.
+
+        Args:
+            *params_i_np (np.ndarray): Parameters for the current instance.
+            quiet (bool): If True, suppresses Gurobi output. Defaults to True.
+
+        Returns:
+            tuple[np.ndarray, np.ndarray]: The lower (`SAObjLow`) and upper (`SAObjUp`) ends of the range for each
+                variable, rounded to `self.rounding_decimal`, in decision-vector order.
+        """
+        if quiet:
+            self.gp_model.Params.OutputFlag = 0
+        self._set_params(*params_i_np)
+        self.gp_model.update()
+        relaxed_model = self.gp_model.relax()
+        relaxed_model.optimize()
+        if relaxed_model.Status != gp.GRB.OPTIMAL:
+            raise RuntimeError(f"LP relaxation not solved to optimality (status {relaxed_model.Status}), no sensitivity ranges available.")
+        relaxed_vars = [relaxed_model.getVarByName(name) for name in self._decision_var_names()]
+        lower = np.round(np.array([var.SAObjLow for var in relaxed_vars]), self.rounding_decimal)
+        upper = np.round(np.array([var.SAObjUp for var in relaxed_vars]), self.rounding_decimal)
+        relaxed_model.dispose()
+        return lower, upper
+
     def solve_batch_with_binding_constraints(self, data_batch: dict[str, torch.Tensor]) -> tuple[dict[str, np.ndarray], list[np.ndarray]]:
         """
         Solves a batch and also returns binding constraints per instance.

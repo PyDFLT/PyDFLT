@@ -2,6 +2,7 @@ from typing import Any, ClassVar
 
 import numpy as np
 import torch
+import torch.nn.functional as functional
 from pyepo.func import (
     SPOPlus,
     blackboxOpt,
@@ -424,6 +425,34 @@ class DifferentiableDecisionMaker(DecisionMaker):
             return self.loss_function(predictions, true_parameters, optimal_decisions, optimal_objectives)
 
         return NotImplementedError
+
+    def add_sensitivity_to_data(self, normalized: bool = False) -> None:
+        """
+        Pre-computes and stores objective-coefficient sensitivity ranges for all train and validation instances.
+
+        Uses `solve_batch_sensitivity` of the optimization model (LP relaxation, see `GRBPYModel`) and writes
+        the results into `self.problem.dataset` under the keys `'sensitivity_lb'` and `'sensitivity_ub'`. Test
+        instances are left at zero, since the ranges are only used in training losses.
+
+        Args:
+            normalized (bool): If True, the true parameters are scaled to unit L2 norm (per instance) before
+                computing the ranges, so the ranges are on the same scale as normalized predictions.
+                Defaults to False.
+        """
+        if not hasattr(self.problem.opt_model, "solve_batch_sensitivity"):
+            raise ValueError("Sensitivity ranges require an optimization model of type GRBPYModel.")
+        idx = self._get_train_and_val_idx()
+        idx.sort()
+        self.problem._print_message("Computing sensitivity ranges" + (" (normalized)..." if normalized else "..."))
+        for start in range(0, len(idx), self.batch_size):
+            batch_idx = idx[start : start + self.batch_size]
+            data = self.problem.read_data(batch_idx)
+            if normalized:
+                for param in self.problem.opt_model.param_to_predict_names:
+                    data[param] = functional.normalize(data[param].to(torch.float32), p=2, dim=-1)
+            sensitivity = self.problem.opt_model.solve_batch_sensitivity(data)
+            self.problem.dataset.add_data("sensitivity_lb", sensitivity["sensitivity_lb"], indices=batch_idx)
+            self.problem.dataset.add_data("sensitivity_ub", sensitivity["sensitivity_ub"], indices=batch_idx)
 
     def add_binding_constraints_to_data(self) -> None:
         """
