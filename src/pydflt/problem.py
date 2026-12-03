@@ -155,8 +155,8 @@ class Problem:
         self.mode_to_indices = {}
         self.total_num_samples = self.dataset.num_samples
         self.all_indices = np.arange(self.total_num_samples)
-        self.train_size = int(self.total_num_samples * self.train_ratio)
-        self.validation_size = int(self.total_num_samples * self.val_ratio)
+        self.train_size = round(self.total_num_samples * self.train_ratio)
+        self.validation_size = round(self.total_num_samples * self.val_ratio)
         self.test_size = self.total_num_samples - self.train_size - self.validation_size
         assert (
             self.train_size + self.validation_size + self.test_size == self.total_num_samples
