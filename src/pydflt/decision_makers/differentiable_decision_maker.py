@@ -108,6 +108,7 @@ class DifferentiableDecisionMaker(DecisionMaker):
         decision_model_kwargs: dict | None = None,
         residual_SAA: bool = False,
         residual_SAA_scenarios: int = 1,
+        loss_function_kwargs: dict | None = None,
     ) -> None:
         """
         Initializes the DifferentiableDecisionMaker.
@@ -129,6 +130,9 @@ class DifferentiableDecisionMaker(DecisionMaker):
             decision_model_kwargs (dict | None): Additional arguments for decision model initialization. Defaults to None.
             residual_SAA (bool): Whether to use residual Sample Average Approximation. Defaults to False.
             residual_SAA_scenarios (int): Number of scenarios for residual SAA. Defaults to 1.
+            loss_function_kwargs (dict | None): Keyword arguments for the loss function, e.g. `threshold` for
+                'lava', or constructor arguments of a PyEPO loss such as `n_samples` and `sigma` for
+                'perturbedFenchelYoung'. Defaults to None (no arguments).
         """
         super().__init__(
             problem,
@@ -152,8 +156,9 @@ class DifferentiableDecisionMaker(DecisionMaker):
         self.batch_size = batch_size
         self.residual_SAA = residual_SAA
         self.residual_SAA_scenarios = residual_SAA_scenarios
+        self.loss_function_kwargs = loss_function_kwargs or {}
         self._set_optimizer()
-        self._set_loss_function()
+        self._set_loss_function(**self.loss_function_kwargs)
 
     def _set_optimizer(self) -> None:
         """
@@ -178,7 +183,7 @@ class DifferentiableDecisionMaker(DecisionMaker):
             self.loss_function = InnerConeAlignedCosine(self.problem.opt_model)
         elif self.loss_function_str == "lava":
             threshold = kwargs.get("threshold", -0.1)
-            self.add_adjacent_vertices_to_data(**kwargs)
+            self.add_adjacent_vertices_to_data()
             self.loss_function = LAVA(self.problem.opt_model, threshold=threshold)
         elif self.loss_function_str == "smooth":
 
@@ -198,7 +203,7 @@ class DifferentiableDecisionMaker(DecisionMaker):
 
             self.loss_function = smooth_loss
         else:
-            self.loss_function = PYEPO_LOSS_FUNCTIONS[self.loss_function_str](self.decision_model)
+            self.loss_function = PYEPO_LOSS_FUNCTIONS[self.loss_function_str](self.decision_model, **kwargs)
             if isinstance(self.loss_function, optModule):
                 if self.problem.pyepo_solve_ratio < 1 or self.loss_function_str in CONTRASTIVE_LOSSES:
                     # Contrastive losses always need a solution pool, also without caching
