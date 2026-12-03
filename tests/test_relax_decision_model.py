@@ -44,7 +44,7 @@ class TestRelaxDecisionModel(unittest.TestCase):
         data_batch = self.problem.read_data(self.problem.test_indices)
         predictions = self.decision_maker.predict(data_batch)
 
-        relaxed = self.decision_maker.decide(predictions)
+        relaxed = self.decision_maker.decision_model.solve_batch(predictions)
         assert not _is_integer(relaxed)
 
         results = self.decision_maker._get_batch_results(data_batch, metrics=["abs_regret"])
@@ -54,6 +54,25 @@ class TestRelaxDecisionModel(unittest.TestCase):
     def test_training_runs(self):
         result = Runner(self.decision_maker, num_epochs=2, use_wandb=False).run()
         assert np.isfinite(result)
+
+
+class TestRelaxOtherDecisionMakers(unittest.TestCase):
+    def test_lancer_and_sfge(self):
+        """LANCER and SFGE train on the relaxation and are tested with integer decisions."""
+        for name in ["Lancer", "SFGE"]:
+            with self.subTest(decision_maker=name):
+                problem = _make_problem()
+                decision_maker, _ = make_decision_maker(problem, name, decision_model_str="relax")
+                relaxed_types = {var.VType for var in decision_maker.decision_model.gp_model.getVars()}
+                assert relaxed_types == {gp.GRB.CONTINUOUS}
+
+                result = Runner(decision_maker, num_epochs=1, use_wandb=False).run()
+                assert np.isfinite(result)
+
+                problem.set_mode("test")
+                data_batch = problem.read_data(problem.test_indices)
+                _, decisions = decision_maker.predict_and_decide(data_batch)
+                assert _is_integer(decisions)
 
 
 if __name__ == "__main__":
