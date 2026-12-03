@@ -80,7 +80,7 @@ class DifferentiableDecisionMaker(DecisionMaker):
         "smooth",
     ]
 
-    allowed_decision_models: ClassVar[list[str]] = ["base", "quadratic", "scenario_based"]
+    allowed_decision_models: ClassVar[list[str]] = ["base", "relax", "quadratic", "scenario_based"]
 
     allowed_predictors: ClassVar[list[str]] = [
         "LinearSKL",
@@ -292,7 +292,7 @@ class DifferentiableDecisionMaker(DecisionMaker):
             "grad_norm": grad_norm,
         }
 
-        evaluate_metrics = ["mse", "mae"] if self.decision_model_str == "base" else []
+        evaluate_metrics = ["mse", "mae"] if self.decision_model_str in ["base", "relax"] else []
         if self.loss_function_str in ["objective", "regret", "smooth"]:
             evaluate_metrics.extend(["objective", "abs_regret", "rel_regret", "sym_rel_regret"])
         eval_dict = self.problem.evaluate(
