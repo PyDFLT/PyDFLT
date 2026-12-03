@@ -46,6 +46,7 @@ class SFGEDecisionMaker(DecisionMaker):
         decision_model_kwargs: dict | None = None,
         standardize_loss: bool = True,
         num_samples: int = 1,
+        track_init_time: bool = False,
     ) -> None:
         super().__init__(
             problem,
@@ -63,6 +64,7 @@ class SFGEDecisionMaker(DecisionMaker):
             predictor_kwargs,
             noisifier_kwargs,
             decision_model_kwargs,
+            track_init_time,
         )
 
         """
@@ -89,11 +91,13 @@ class SFGEDecisionMaker(DecisionMaker):
             standardize_loss (bool): Whether to standardize the SFGE loss across the batch. Defaults to True.
             num_samples (int): Number of samples to draw from the distributional predictor per instance.
                 Defaults to 1.
+            track_init_time (bool): If True, store the initialization time in `self.init_time`. Defaults to False.
         """
         self.num_samples = num_samples
         self.standardize_loss = standardize_loss
         self.batch_size = batch_size
         self._set_optimizer()
+        self._record_init_time()
 
     def _set_optimizer(self) -> None:
         """

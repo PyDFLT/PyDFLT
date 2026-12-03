@@ -1,4 +1,5 @@
 import copy
+import time
 from abc import abstractmethod
 from typing import Any, ClassVar
 
@@ -96,6 +97,7 @@ class DecisionMaker:
         predictor_kwargs: dict | None = None,
         noisifier_kwargs: dict | None = None,
         decision_model_kwargs: dict | None = None,
+        track_init_time: bool = False,
     ) -> None:
         """
         Initializes a DecisionMaker instance.
@@ -142,7 +144,12 @@ class DecisionMaker:
             decision_model_kwargs (dict[str, Any] | None, optional): Keyword arguments for
                 creating variants of the decision model (e.g., for 'quadratic' or 'scenario_based').
                 Defaults to None (empty dict).
+            track_init_time (bool, optional): If True, stores the time in seconds spent initializing the
+                decision maker (including subclass setup) in `self.init_time`. Otherwise `self.init_time`
+                is None. Defaults to False.
         """
+        self._init_start_time = time.perf_counter() if track_init_time else None
+        self.init_time: float | None = None
 
         assert loss_function_str in self.allowed_losses, f"Loss must be from {self.allowed_losses}"
         assert decision_model_str in self.allowed_decision_models, f"Decision model must be from {self.allowed_decision_models}"
@@ -204,6 +211,16 @@ class DecisionMaker:
         # Set state variables
         self._solver_calls = 0
         self._epoch_counts = 0
+
+        self._record_init_time()
+
+    def _record_init_time(self) -> None:
+        """
+        Sets `self.init_time` to the seconds elapsed since the start of initialization, if init-time
+        tracking is enabled. Subclasses call this again at the end of their own `__init__`.
+        """
+        if self._init_start_time is not None:
+            self.init_time = time.perf_counter() - self._init_start_time
 
     # --- Abstract methods that for subclass implementation ---
     @abstractmethod

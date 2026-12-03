@@ -77,6 +77,7 @@ class LancerDecisionMaker(DecisionMaker):
         relative_regret: bool = True,
         num_epochs_pretraining_surrogate: int = 100,
         pretraining_surrogate: bool = False,
+        track_init_time: bool = False,
         **kwargs,
     ) -> None:
         """
@@ -109,6 +110,8 @@ class LancerDecisionMaker(DecisionMaker):
             relative_regret (bool): Whether to use relative regret for loss computation. Defaults to True.
             num_epochs_pretraining_surrogate (int): Number of epochs for surrogate pretraining. Defaults to 100.
             pretraining_surrogate (bool): Whether to pretrain the surrogate model. Defaults to False.
+            track_init_time (bool): If True, store the initialization time (including surrogate pretraining)
+                in `self.init_time`. Defaults to False.
             **kwargs: Additional keyword arguments.
         """
         super().__init__(
@@ -127,6 +130,7 @@ class LancerDecisionMaker(DecisionMaker):
             predictor_kwargs,
             None,
             decision_model_kwargs,
+            track_init_time,
         )
         self.relative_regret = relative_regret
         self.learning_rate_surrogate = learning_rate_surrogate
@@ -149,6 +153,7 @@ class LancerDecisionMaker(DecisionMaker):
         self._set_optimizer()
         self._set_loss_functions()
         self._set_surrogate_model(pretraining_surrogate, num_epochs_pretraining_surrogate)
+        self._record_init_time()
 
     def _set_surrogate_model(self, pretraining_surrogate: bool, max_iters: int):
         """

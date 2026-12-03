@@ -96,6 +96,7 @@ class DifferentiableDecisionMaker(DecisionMaker):
         decision_model_kwargs: dict | None = None,
         residual_SAA: bool = False,
         residual_SAA_scenarios: int = 1,
+        track_init_time: bool = False,
     ) -> None:
         """
         Initializes the DifferentiableDecisionMaker.
@@ -117,6 +118,7 @@ class DifferentiableDecisionMaker(DecisionMaker):
             decision_model_kwargs (dict | None): Additional arguments for decision model initialization. Defaults to None.
             residual_SAA (bool): Whether to use residual Sample Average Approximation. Defaults to False.
             residual_SAA_scenarios (int): Number of scenarios for residual SAA. Defaults to 1.
+            track_init_time (bool): If True, store the initialization time in `self.init_time`. Defaults to False.
         """
         super().__init__(
             problem,
@@ -134,6 +136,7 @@ class DifferentiableDecisionMaker(DecisionMaker):
             predictor_kwargs,
             None,
             decision_model_kwargs,
+            track_init_time,
         )
         if loss_function_str == "smooth":
             assert decision_model_str == "quadratic", "Smooth loss works only with quadratic decision model!"
@@ -142,6 +145,7 @@ class DifferentiableDecisionMaker(DecisionMaker):
         self.residual_SAA_scenarios = residual_SAA_scenarios
         self._set_optimizer()
         self._set_loss_function()
+        self._record_init_time()
 
     def _set_optimizer(self) -> None:
         """
