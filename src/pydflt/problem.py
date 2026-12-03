@@ -1,5 +1,6 @@
 import copy
 import random
+import time
 from typing import Any
 
 import numpy as np
@@ -77,6 +78,7 @@ class Problem:
         cache_at_val: bool = False,
         seed: int | None = None,
         verbose: bool = True,
+        track_time: bool = False,
     ):
         """
         Initializes the Problem instance.
@@ -110,8 +112,12 @@ class Problem:
                 to ensure reproducibility in data splitting and other stochastic processes.
                 Defaults to None (no explicit seed set).
             verbose (bool): If True, print status messages to the console.
+            track_time (bool, optional): If True, stores the time in seconds spent in this initialization
+                (including computing optimal decisions and splitting) in `self.init_time`. Otherwise
+                `self.init_time` is None. Defaults to False.
 
         """
+        init_start = time.perf_counter() if track_time else None
         assert "features" in data_dict, "Data dictionary must contain features key."
         assert isinstance(data_dict["features"], np.ndarray), "Specified features must be a NumPy array."
         assert data_dict["features"].ndim == 2, "Features have to be 2 dimensional"
@@ -155,8 +161,8 @@ class Problem:
         self.mode_to_indices = {}
         self.total_num_samples = self.dataset.num_samples
         self.all_indices = np.arange(self.total_num_samples)
-        self.train_size = int(self.total_num_samples * self.train_ratio)
-        self.validation_size = int(self.total_num_samples * self.val_ratio)
+        self.train_size = round(self.total_num_samples * self.train_ratio)
+        self.validation_size = round(self.total_num_samples * self.val_ratio)
         self.test_size = self.total_num_samples - self.train_size - self.validation_size
         assert (
             self.train_size + self.validation_size + self.test_size == self.total_num_samples
@@ -170,6 +176,8 @@ class Problem:
 
         if self.pyepo_solve_ratio < 1:
             self._initialize_solution_pool(self.pyepo_init_pool_from_optimal)
+
+        self.init_time: float | None = time.perf_counter() - init_start if init_start is not None else None
 
     def _print_message(self, message: str) -> None:
         """

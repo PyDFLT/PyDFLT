@@ -185,7 +185,7 @@ class Runner:
             store_min_and_max=self.store_min_and_max,
         )
 
-    def run(self, optuna_trial: Trial | None = None) -> float:
+    def run(self, optuna_trial: Trial | None = None, skip_test: bool = False) -> float:
         """
         Runs the experiment. This method iterates through epochs, performs training and validation,
         logs results, handles Optuna trial reporting and pruning, implements early stopping, and saves the best model.
@@ -194,6 +194,8 @@ class Runner:
         Args:
             optuna_trial (Trial | None): An Optuna trial object. If provided, the method will report validation
                                           metrics to Optuna and check for pruning.
+            skip_test (bool): If True, the final evaluation on the test set is skipped, e.g. when the run only
+                              trains a baseline model for later use. Defaults to False.
         """
         # Note: All *_epoch_results are lists of dictionaries. The length of the list is the number of batches
         # executed during the epoch. For each batch, a dictionary stores one FLOAT (not arrays/tensors) per key
@@ -278,13 +280,16 @@ class Runner:
                 self._print_message(f"Early stopping triggered at epoch {epoch}!")
                 break
 
-        # Test results
-        self._print_message("Training finished. Evaluating on the test set...")
         if self.save_best:
             self.decision_maker.predictor = self.decision_maker.best_predictor
 
-        test_epoch_results = self.decision_maker.run_epoch(mode="test", epoch_num=self.num_epochs, metrics=self.test_metrics)
-        self.logger.log_epoch_results(test_epoch_results, epoch_num=self.num_epochs)
+        # Test results
+        if skip_test:
+            self._print_message("Training finished. Skipping the test evaluation.")
+        else:
+            self._print_message("Training finished. Evaluating on the test set...")
+            test_epoch_results = self.decision_maker.run_epoch(mode="test", epoch_num=self.num_epochs, metrics=self.test_metrics)
+            self.logger.log_epoch_results(test_epoch_results, epoch_num=self.num_epochs)
         self.logger.finish()
 
         return best_validation_results if best_validation_results is not None else train_eval
