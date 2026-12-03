@@ -51,7 +51,7 @@ def run(config: dict[str, Any], optuna_trial: Trial | None = None) -> float:
         pretrainer = DifferentiableDecisionMaker(problem, seed=decision_maker_seed, **config["pretraining"]["decision_maker"])
         runner_seed = config["runner"].get("seed", None)
         prerunner = Runner(decision_maker=pretrainer, config=config, seed=runner_seed, **config["pretraining"]["runner"])
-        prerunner.run()
+        prerunner.run(skip_test=True)
         prerunner_time = time.perf_counter() - prerunner.start_time
         state_dict = pretrainer.best_predictor.state_dict()
         decision_maker.predictor.load_state_dict(state_dict)
