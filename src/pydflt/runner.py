@@ -132,6 +132,8 @@ class Runner:
         self.verbose = verbose
         self.timeout_seconds = timeout_seconds
         self.start_time = start_time
+        self.train_time: float | None = None
+        self.fit_time: float | None = None
         self.no_improvement_count = 0
         self.last_improvement_time = None
         # self.use_logging = use_logging
@@ -191,6 +193,9 @@ class Runner:
         logs results, handles Optuna trial reporting and pruning, implements early stopping, and saves the best model.
         Finally, it evaluates the best model on the test set.
 
+        After training, logs `train_time` (seconds since `start_time`, so including any time it was back-dated by)
+        and `fit_time` (the initial validation and training of this run only), and `test_time` after testing.
+
         Args:
             optuna_trial (Trial | None): An Optuna trial object. If provided, the method will report validation
                                           metrics to Optuna and check for pruning.
@@ -201,8 +206,11 @@ class Runner:
         # executed during the epoch. For each batch, a dictionary stores one FLOAT (not arrays/tensors) per key
 
         # Initial validation before training (epoch 0)
+        # fit_start_time marks this run's own part (initial validation and training), while start_time may be
+        # back-dated to include a pretraining run and the setup
+        fit_start_time = time.perf_counter()
         if self.start_time is None:
-            self.start_time = time.perf_counter()
+            self.start_time = fit_start_time
         regret_metrics = ["abs_regret", "rel_regret", "sym_rel_regret"]
         if any(m in self.val_metrics or m in self.test_metrics for m in regret_metrics) and not getattr(
             self.decision_maker.problem, "compute_optimal_objectives", False
@@ -235,7 +243,9 @@ class Runner:
 
         self._print_message("Starting training...")
         train_eval = None
+        last_epoch = 0
         for epoch in range(1, self.num_epochs + 1):
+            last_epoch = epoch
             self._print_message(f"Epoch: {epoch}/{self.num_epochs}")
 
             # Training epoch
@@ -283,13 +293,22 @@ class Runner:
         if self.save_best:
             self.decision_maker.predictor = self.decision_maker.best_predictor
 
+        # Runtime: train_time includes everything before the run that start_time was back-dated by
+        train_end_time = time.perf_counter()
+        self.train_time = train_end_time - self.start_time
+        self.fit_time = train_end_time - fit_start_time
+        self.logger.log_epoch_results([{"train_time": self.train_time, "fit_time": self.fit_time}], epoch_num=last_epoch)
+
         # Test results
         if skip_test:
             self._print_message("Training finished. Skipping the test evaluation.")
         else:
             self._print_message("Training finished. Evaluating on the test set...")
+            test_start_time = time.perf_counter()
             test_epoch_results = self.decision_maker.run_epoch(mode="test", epoch_num=self.num_epochs, metrics=self.test_metrics)
+            test_time = time.perf_counter() - test_start_time
             self.logger.log_epoch_results(test_epoch_results, epoch_num=self.num_epochs)
+            self.logger.log_epoch_results([{"test_time": test_time}], epoch_num=self.num_epochs)
         self.logger.finish()
 
         return best_validation_results if best_validation_results is not None else train_eval
