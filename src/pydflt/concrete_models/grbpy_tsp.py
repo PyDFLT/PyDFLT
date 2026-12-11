@@ -81,7 +81,8 @@ class TravelingSalesperson(GRBPYModel, tspDFJModel):
                     if len(cycle) < model._n:
                         constr = gp.quicksum(model._x[i, j] for i, j in combinations(cycle, 2)) <= len(cycle) - 1
                         model.cbLazy(constr)
-                        self.lazy_constraints_exprs.append(constr)
+                        # store the lazy constraint, so the binding constraints (CaVE) include the subtour cuts
+                        self.lazy_constraints.append(constr)
                     break
 
     def get_objective(
