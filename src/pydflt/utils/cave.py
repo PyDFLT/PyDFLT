@@ -16,6 +16,8 @@ from scipy.optimize import nnls
 from torch import nn
 from torch.nn import functional
 
+from pydflt.problem import Problem
+
 
 class AbstractConeAlignedCosine(nn.Module, ABC):
     """
@@ -314,3 +316,24 @@ class InnerConeAlignedCosine(ExactConeAlignedCosine):
         # obtain the closest projection on the surface of the cone
         p = λ @ ctr
         return torch.tensor(p, dtype=torch.float32), rnorm
+
+
+def add_binding_constraints_to_data(problem: Problem, batch_size: int = 32) -> None:
+    """
+    Computes the binding constraints at the optimal solution of every train and validation instance, which CaVE
+    uses as the optimal cone, and stores them in the dataset under the key `'bctr'`.
+
+    Args:
+        problem (Problem): The problem whose dataset gets the binding constraints. Its optimization model must support
+            binding constraints (`supports_binding_constraints`).
+        batch_size (int): Number of instances per batch. Defaults to 32.
+    """
+    opt_model = problem.opt_model
+    if not getattr(opt_model, "supports_binding_constraints", False):
+        raise ValueError("CAVE loss requires an optimization model that supports binding constraints.")
+
+    def compute(data: dict[str, torch.Tensor]) -> dict[str, list]:
+        _, bctr_list = opt_model.solve_batch_with_binding_constraints(data)
+        return {"bctr": bctr_list}
+
+    problem.add_per_instance_data(compute, batch_size, "Computing binding constraints...")
