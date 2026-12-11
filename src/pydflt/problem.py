@@ -1,6 +1,7 @@
 import copy
 import random
 import time
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
@@ -586,6 +587,31 @@ class Problem:
         """
         decisions_dict = self.opt_model.solve_batch(data_batch)
         return decisions_dict
+
+    def add_per_instance_data(
+        self,
+        compute: Callable[[dict[str, torch.Tensor]], dict[str, Any]],
+        batch_size: int = 32,
+        message: str | None = None,
+    ) -> None:
+        """
+        Computes extra data for every train and validation instance, in batches, and stores it in the dataset. Test
+        instances are left empty, since such data is only used by training losses (e.g. sensitivity ranges or binding
+        constraints).
+
+        Args:
+            compute (Callable): Maps a data batch to a dictionary of dataset keys and the data to store for the batch
+                (a tensor, a list or a dictionary of tensors, as accepted by `DFLDataset.add_data`).
+            batch_size (int): Number of instances per call of `compute`. Defaults to 32.
+            message (str | None): Printed before starting, if verbose. Defaults to None.
+        """
+        idx = np.sort(self.get_train_and_val_idx())
+        if message is not None:
+            self._print_message(message)
+        for start in range(0, len(idx), batch_size):
+            batch_idx = idx[start : start + batch_size]
+            for key, value in compute(self.read_data(batch_idx)).items():
+                self.dataset.add_data(key, value, indices=batch_idx)
 
     def get_objective(
         self,
