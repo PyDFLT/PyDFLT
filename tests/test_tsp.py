@@ -5,6 +5,18 @@ from pydflt.concrete_models.grbpy_tsp import TravelingSalesperson
 
 
 class TestTSP(unittest.TestCase):
+    def test_binding_constraints_include_subtour_cuts(self):
+        """The subtour cuts added in the callback are stored, so they appear among the binding constraints (CaVE)."""
+        tsp = TravelingSalesperson(6)
+        # Two cheap triangles, so the first solutions have subtours and the cut on {0, 1, 2} is binding at the optimum
+        triangle = {(0, 1), (0, 2), (1, 2)}
+        cheap = triangle | {(3, 4), (3, 5), (4, 5)}
+        edge_costs = np.array([1.0 if edge in cheap else 10.0 for edge in tsp.edges])
+        _, bctr = tsp._solve_sample_with_binding_constraints(edge_costs)
+        assert len(tsp.lazy_constraints) > 0
+        cut_row = np.array([1.0 if edge in triangle else 0.0 for edge in tsp.edges])
+        assert any(np.array_equal(row, cut_row) for row in bctr)
+
     def test_construction_tsp_model(self):
         """Test that TSP model is constructed correctly."""
         num_nodes = 4

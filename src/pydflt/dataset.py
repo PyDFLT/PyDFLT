@@ -18,7 +18,7 @@ class DFLDataset(Dataset):
         data_dict (dict[str, torch.Tensor]): The core dictionary holding all dataset components.
             Keys are strings identifying the data type (e.g., 'features', 'costs'),
             and values are torch.Tensors. All tensors are guaranteed to have the same
-            number of samples in their first dimension and are at least 2D.
+            number of samples in their first dimension.
         keys (list[str]): A list of keys currently present in `data_dict`.
         num_samples (int): The number of samples in the dataset, determined from the
             first dimension of the tensors in `data_dict`.
@@ -46,11 +46,11 @@ class DFLDataset(Dataset):
         for key in self.keys:
             assert len(data_dict[key]) == self.num_samples, f"{key} and {self.keys[0]} have different number of samples!"
 
-        # Make sure that data is stored as torch.tensors; make everything at least two-dimensional: (batch, *shape)
+        # Make sure that data is stored as torch.tensors with the samples in the first dimension. A one-dimensional
+        # array holds one value per sample (e.g. loaded optimal objectives) and is kept as it is, as in `add_data`.
         for key in self.keys:
             if isinstance(self.data_dict[key], np.ndarray):
                 self.data_dict[key] = torch.from_numpy(self.data_dict[key]).to(torch.float32)
-            self.data_dict[key] = torch.atleast_2d(self.data_dict[key])
 
     def __len__(self) -> int:
         """

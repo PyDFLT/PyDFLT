@@ -42,6 +42,11 @@ PyEPO losses that contrast the optimal decision against a pool of feasible solut
 a solution pool, which is initialized from the optimal decisions in the problem.
 """
 
+DECISION_LOSSES = ["objective", "regret", "smooth"]
+"""
+Losses computed from the decisions of the predictions (see `get_loss`). Only these need solves for `used_loss`.
+"""
+
 
 class DifferentiableDecisionMaker(DecisionMaker):
     """
@@ -257,7 +262,7 @@ class DifferentiableDecisionMaker(DecisionMaker):
         # Compute the predictions
         predictions_batch = self.predict(data_batch)
         # Compute decisions
-        if self.loss_function_str in ["objective", "regret", "smooth"]:
+        if self.loss_function_str in DECISION_LOSSES:
             decisions_batch = self.decide(predictions_batch)
         else:
             decisions_batch = None
@@ -278,7 +283,7 @@ class DifferentiableDecisionMaker(DecisionMaker):
         self.optimizer.step()
 
         batch_size = data_batch["features"].shape[0]
-        if self.loss_function_str in ["objective", "regret", "smooth"]:
+        if self.loss_function_str in DECISION_LOSSES:
             batch_solver_calls = batch_size
         elif self.loss_function_str == "SPOPlus" or self.loss_function_str in CONTRASTIVE_LOSSES:
             batch_solver_calls = self.problem.pyepo_solve_ratio * batch_size
@@ -293,7 +298,7 @@ class DifferentiableDecisionMaker(DecisionMaker):
         }
 
         evaluate_metrics = ["mse", "mae"] if self.decision_model_str in ["base", "relax"] else []
-        if self.loss_function_str in ["objective", "regret", "smooth"]:
+        if self.loss_function_str in DECISION_LOSSES:
             evaluate_metrics.extend(["objective", "abs_regret", "rel_regret", "sym_rel_regret"])
         eval_dict = self.problem.evaluate(
             data_batch,
@@ -313,7 +318,10 @@ class DifferentiableDecisionMaker(DecisionMaker):
         predictions_batch = self.predict(data_batch)
 
         metrics = metrics or []
-        needs_decisions = any(m in metrics for m in ["objective", "abs_regret", "rel_regret", "sym_rel_regret", "used_loss"])
+        # used_loss only needs decisions for the losses that take them (see get_loss), e.g. not for MSE
+        needs_decisions = any(m in metrics for m in ["objective", "abs_regret", "rel_regret", "sym_rel_regret"]) or (
+            "used_loss" in metrics and self.loss_function_str in DECISION_LOSSES
+        )
         batch_size = data_batch["features"].shape[0]
 
         decisions_batch = None
