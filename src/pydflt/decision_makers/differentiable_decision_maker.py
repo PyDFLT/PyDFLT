@@ -339,10 +339,11 @@ class DifferentiableDecisionMaker(DecisionMaker):
 
         decisions_batch = None
         loss_is_pyepo = isinstance(self.loss_function, optModule)
-        # With the LP relaxation, test decisions come from the original (integer) model via decide(), not from PyEPO
-        test_with_opt_model = self.decision_model_str == "relax" and self.problem.mode == "test"
+        # PyEPO's solution pool (caching) only approximates the decisions during training and validation. Test decisions
+        # always come from a real solve via decide(), which with the LP relaxation uses the original (integer) model.
+        use_pyepo_decisions = loss_is_pyepo and self.problem.mode != "test"
         if needs_decisions:
-            if loss_is_pyepo and not test_with_opt_model:
+            if use_pyepo_decisions:
                 decisions_batch = self._get_pyepo_decisions(predictions_batch)
             else:
                 decisions_batch = self.decide(predictions_batch)
@@ -353,7 +354,7 @@ class DifferentiableDecisionMaker(DecisionMaker):
             predictions_batch=predictions_batch,
             metrics=metrics,
         )
-        if loss_is_pyepo and not test_with_opt_model and decisions_batch is not None:
+        if use_pyepo_decisions and decisions_batch is not None:
             if self.problem.cache_at_val:
                 batch_results["solver_calls"] = 0
             elif self.problem.pyepo_solve_ratio < 1:
