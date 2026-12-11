@@ -1,3 +1,4 @@
+import time
 from typing import Any, ClassVar
 
 import numpy as np
@@ -18,7 +19,7 @@ from pydflt.problem import Problem
 from pydflt.utils.cave import InnerConeAlignedCosine, add_binding_constraints_to_data
 from pydflt.utils.contrastive import NCE, ContrastiveMAP
 from pydflt.utils.lava import LAVA, add_adjacent_vertices_to_data, get_relaxed_optimal_decisions
-from pydflt.utils.salt import SALT, add_sensitivity_to_data
+from pydflt.utils.salt import SALT, add_sensitivity_to_data, compute_cost_per_instance
 
 PYEPO_LOSS_FUNCTIONS = {
     "SPOPlus": SPOPlus,
@@ -278,7 +279,7 @@ class DifferentiableDecisionMaker(DecisionMaker):
             decisions_batch = None
         # Compute losses
         if self.loss_function_str == "SALT" and self.loss_function.cost_per_instance and "cost_per_instance" not in data_batch:
-            raise ValueError("SALT with cost_per_instance=True needs the costs in the dataset under 'cost_per_instance'.")
+            raise ValueError("SALT with cost_per_instance=True needs the costs: call add_cost_per_instance_to_data first.")
         loss = self.get_loss(data_batch, decisions_batch, predictions_batch)
         logger_loss = loss.detach().numpy().astype(np.float32)
         loss_mean = loss.mean()
@@ -451,6 +452,48 @@ class DifferentiableDecisionMaker(DecisionMaker):
             return self.loss_function(predictions, true_parameters, optimal_decisions, optimal_objectives)
 
         return NotImplementedError
+
+    def add_cost_per_instance_to_data(
+        self,
+        predictor: torch.nn.Module,
+        relative_to_loss: bool = True,
+        mixing_weight: float = 1.0,
+        regret: torch.Tensor | None = None,
+    ) -> None:
+        """
+        Computes the cost per instance (C) of the SALT loss from a baseline predictor and stores it in the dataset under
+        the key `'cost_per_instance'`, for all train and validation instances. See
+        `pydflt.utils.salt.compute_cost_per_instance` for the definition and the arguments `relative_to_loss` and
+        `mixing_weight`. The loss must be SALT with `cost_per_instance=True`.
+
+        The time this takes is added to `self.init_time` and stored in `self.cost_per_instance_time`, with the part
+        spent on solves in `self.cost_per_instance_solve_time`.
+
+        Args:
+            predictor (torch.nn.Module): The baseline predictor.
+            relative_to_loss (bool): Divide the regret by the baseline's loss. Defaults to True.
+            mixing_weight (float): Weight of the cost against a constant 1. Defaults to 1.
+            regret (torch.Tensor | None): The baseline's regret on the train and validation instances (in sorted
+                order of their indices), to reuse solves that were already done. Defaults to None.
+        """
+        if self.loss_function_str != "SALT" or not self.loss_function.cost_per_instance:
+            raise ValueError("The cost per instance requires the SALT loss with cost_per_instance=True.")
+        start_time = time.perf_counter()
+        idx = np.sort(self._get_train_and_val_idx())
+        data = self.problem.read_data(idx)
+        data.pop("cost_per_instance", None)  # the baseline loss is unweighted, also when costs were added before
+        with torch.no_grad():
+            predictions = self.predictions_to_dict(predictor.forward(data["features"].to(torch.float32).to(self.device)))
+        self.cost_per_instance_solve_time = 0.0
+        if regret is None:
+            regret, _ = self.problem.compute_regret(data, predictions)
+            self.cost_per_instance_solve_time = time.perf_counter() - start_time
+        with torch.no_grad():
+            baseline_loss = self.get_loss(data, None, predictions).mean(dim=-1)
+        costs = compute_cost_per_instance(regret, baseline_loss, relative_to_loss, mixing_weight)
+        self.problem.dataset.add_data("cost_per_instance", costs, indices=idx)
+        self.cost_per_instance_time = time.perf_counter() - start_time
+        self.init_time = (self.init_time or 0.0) + self.cost_per_instance_time
 
     def _flat_to_decisions_dict(self, flat_decisions: torch.Tensor) -> dict[str, torch.Tensor]:
         decisions_dict: dict[str, torch.Tensor] = {}

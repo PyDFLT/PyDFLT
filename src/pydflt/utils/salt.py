@@ -34,6 +34,46 @@ def add_sensitivity_to_data(problem: Problem, normalized: bool = False, batch_si
     problem.add_per_instance_data(compute, batch_size, "Computing sensitivity ranges" + (" (normalized)..." if normalized else "..."))
 
 
+def compute_cost_per_instance(
+    regret: torch.Tensor,
+    baseline_loss: torch.Tensor,
+    relative_to_loss: bool = True,
+    mixing_weight: float = 1.0,
+) -> torch.Tensor:
+    """
+    Computes the cost per instance (C) from the regret and the SALT loss of a baseline predictor.
+
+    With `relative_to_loss` (C of C-SALT), the cost of an instance is its regret divided by its loss, so that the
+    weighted loss equals the regret at the baseline. Instances where this ratio is undefined (zero regret or zero loss)
+    get the mean ratio of the other instances; if no instance has a defined ratio, all costs are 1. Without
+    `relative_to_loss`, the cost is the regret itself, as in the weighting of Lawless and Zhou. The cost is then mixed
+    with a constant: `mixing_weight * cost + (1 - mixing_weight)`.
+
+    Args:
+        regret (torch.Tensor): Regret of the baseline per instance, shape (n,).
+        baseline_loss (torch.Tensor): Unweighted SALT loss of the baseline per instance, shape (n,).
+        relative_to_loss (bool): Divide the regret by the loss. Defaults to True.
+        mixing_weight (float): Weight of the cost against a constant 1, in [0, 1]. Defaults to 1.
+
+    Returns:
+        torch.Tensor: The cost per instance, shape (n,).
+    """
+    if not 0.0 <= mixing_weight <= 1.0:
+        raise ValueError("mixing_weight must be in [0, 1].")
+    regret = regret.detach().to(torch.float32).reshape(-1)
+    if relative_to_loss:
+        loss = baseline_loss.detach().to(torch.float32).reshape(-1)
+        defined = (regret > 0) & (loss > 0)
+        if defined.any():
+            ratio = regret / torch.where(defined, loss, torch.ones_like(loss))
+            costs = torch.where(defined, ratio, ratio[defined].mean())
+        else:
+            costs = torch.ones_like(regret)
+    else:
+        costs = regret
+    return mixing_weight * costs + (1 - mixing_weight)
+
+
 class SALT(nn.Module):
     """
     The SALT loss: a cost-sensitive regression loss for decision-focused learning that needs no solves during
