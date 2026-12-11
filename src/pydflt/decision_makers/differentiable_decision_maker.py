@@ -18,7 +18,7 @@ from pydflt.decision_makers.base import DecisionMaker
 from pydflt.problem import Problem
 from pydflt.utils.cave import InnerConeAlignedCosine, add_binding_constraints_to_data
 from pydflt.utils.contrastive import NCE, ContrastiveMAP
-from pydflt.utils.lava import LAVA
+from pydflt.utils.lava import LAVA, add_adjacent_vertices_to_data, get_relaxed_optimal_decisions
 
 PYEPO_LOSS_FUNCTIONS = {
     "SPOPlus": SPOPlus,
@@ -193,7 +193,7 @@ class DifferentiableDecisionMaker(DecisionMaker):
             self.loss_function = InnerConeAlignedCosine(self.problem.opt_model)
         elif self.loss_function_str == "lava":
             threshold = kwargs.get("threshold", -0.1)
-            self.add_adjacent_vertices_to_data()
+            add_adjacent_vertices_to_data(self.problem, self.batch_size)
             self.loss_function = LAVA(self.problem.opt_model, threshold=threshold)
         elif self.loss_function_str == "smooth":
 
@@ -395,15 +395,8 @@ class DifferentiableDecisionMaker(DecisionMaker):
             adjver = data_batch.get("adjver")
             if adjver is None:
                 raise ValueError("LAVA loss requires 'adjver' in data_batch.")
-            w_rel_list = []
-            for key, shape in self.decision_model.var_shapes.items():
-                relaxed_key = key + "_optimal_relaxed"
-                if relaxed_key not in data_batch:
-                    raise ValueError("LAVA loss requires optimal relaxed decisions in data_batch.")
-                w_rel_list.append(data_batch[relaxed_key].reshape(-1, int(np.prod(shape))))
-            w_rel = torch.cat(w_rel_list, dim=1)
-            mm = -1 * self.problem.opt_model.model_sense_int
-            return self.loss_function(predictions, adjver, w_rel, mm)
+            w_rel = get_relaxed_optimal_decisions(data_batch, self.decision_model.var_shapes)
+            return self.loss_function(predictions, adjver, w_rel)
         if self.loss_function_str == "mse":
             total_loss = 0
             for key in predictions_batch:
@@ -463,40 +456,6 @@ class DifferentiableDecisionMaker(DecisionMaker):
             sensitivity = self.problem.opt_model.solve_batch_sensitivity(data)
             self.problem.dataset.add_data("sensitivity_lb", sensitivity["sensitivity_lb"], indices=batch_idx)
             self.problem.dataset.add_data("sensitivity_ub", sensitivity["sensitivity_ub"], indices=batch_idx)
-
-    def add_adjacent_vertices_to_data(self) -> None:
-        """
-        Pre-computes and stores adjacent vertices (and the relaxed optimal solution) for all
-        train and validation instances.
-
-        For each instance in the combined train+validation set, enumerates the adjacent vertices
-        of the optimal solution on the feasible polytope using `solve_batch_with_adjacent_vertices`
-        and writes the results into `self.problem.dataset` under the key `'adjver'`. If
-        `'optimal_relaxed'` is not yet present in the dataset, the LP relaxation of the model is
-        also solved and stored under `'optimal_relaxed'`. If both keys already exist, this method
-        returns immediately without recomputing. Raises `ValueError` if the optimization model does
-        not support adjacent vertices (`supports_adjacent_vertices` must be True).
-        """
-        if "adjver" in self.problem.dataset.data_dict and "optimal_relaxed" in self.problem.dataset.data_dict:
-            return
-        if not getattr(self.problem.opt_model, "supports_adjacent_vertices", False):
-            raise ValueError("LAVA loss requires an optimization model that supports adjacent vertices.")
-        idx = self._get_train_and_val_idx()
-        idx.sort()
-        relaxed_model = None
-        if "optimal_relaxed" not in self.problem.dataset.data_dict:
-            relaxed_model = self.problem.opt_model.create_copy()
-            if hasattr(relaxed_model, "relax_in_place"):
-                relaxed_model.relax_in_place()
-
-        for start in range(0, len(idx), self.batch_size):
-            batch_idx = idx[start : start + self.batch_size]
-            data = self.problem.read_data(batch_idx)
-            _, adjver_list = self.problem.opt_model.solve_batch_with_adjacent_vertices(data)
-            self.problem.dataset.add_data("adjver", adjver_list, indices=batch_idx)
-            if relaxed_model is not None:
-                optimal_relaxed = relaxed_model.solve_batch(data)
-                self.problem.dataset.add_data("optimal_relaxed", optimal_relaxed, indices=batch_idx)
 
     def _flat_to_decisions_dict(self, flat_decisions: torch.Tensor) -> dict[str, torch.Tensor]:
         decisions_dict: dict[str, torch.Tensor] = {}
