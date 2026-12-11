@@ -55,7 +55,7 @@ class DifferentiableDecisionMaker(DecisionMaker):
     gradient-based optimization with various differentiable loss functions.
 
     Supports multiple loss functions including:
-    - Traditional losses: MSE, objective, regret
+    - Traditional losses: MSE, MAE, objective, regret
     - PyEPO differentiable losses: SPOPlus, perturbedOpt, perturbedFenchelYoung, etc.
     - PyEPO contrastive losses: NCE, contrastiveMAP (using the problem's solution pool)
     - Smooth loss for quadratic decision models
@@ -70,6 +70,7 @@ class DifferentiableDecisionMaker(DecisionMaker):
 
     allowed_losses: ClassVar[list[str]] = [
         "mse",
+        "mae",
         "objective",
         "regret",
         "cave",
@@ -188,6 +189,8 @@ class DifferentiableDecisionMaker(DecisionMaker):
             self.loss_function = self.get_regret
         elif self.loss_function_str == "mse":
             self.loss_function = torch.nn.MSELoss()
+        elif self.loss_function_str == "mae":
+            self.loss_function = torch.nn.L1Loss()
         elif self.loss_function_str == "cave":
             add_binding_constraints_to_data(self.problem, self.batch_size)
             self.loss_function = InnerConeAlignedCosine(self.problem.opt_model)
@@ -318,7 +321,7 @@ class DifferentiableDecisionMaker(DecisionMaker):
         predictions_batch = self.predict(data_batch)
 
         metrics = metrics or []
-        # used_loss only needs decisions for the losses that take them (see get_loss), e.g. not for MSE
+        # used_loss only needs decisions for the losses that take them (see get_loss), e.g. not for MSE or MAE
         needs_decisions = any(m in metrics for m in ["objective", "abs_regret", "rel_regret", "sym_rel_regret"]) or (
             "used_loss" in metrics and self.loss_function_str in DECISION_LOSSES
         )
@@ -397,7 +400,7 @@ class DifferentiableDecisionMaker(DecisionMaker):
                 raise ValueError("LAVA loss requires 'adjver' in data_batch.")
             w_rel = get_relaxed_optimal_decisions(data_batch, self.decision_model.var_shapes)
             return self.loss_function(predictions, adjver, w_rel)
-        if self.loss_function_str == "mse":
+        if self.loss_function_str in ["mse", "mae"]:
             total_loss = 0
             for key in predictions_batch:
                 true_val = data_batch[key].to(torch.float).to(self.device)
