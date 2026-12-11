@@ -2,7 +2,6 @@ from typing import Any, ClassVar
 
 import numpy as np
 import torch
-import torch.nn.functional as functional
 from pyepo.func import (
     SPOPlus,
     blackboxOpt,
@@ -19,6 +18,7 @@ from pydflt.problem import Problem
 from pydflt.utils.cave import InnerConeAlignedCosine, add_binding_constraints_to_data
 from pydflt.utils.contrastive import NCE, ContrastiveMAP
 from pydflt.utils.lava import LAVA, add_adjacent_vertices_to_data, get_relaxed_optimal_decisions
+from pydflt.utils.salt import SALT, add_sensitivity_to_data
 
 PYEPO_LOSS_FUNCTIONS = {
     "SPOPlus": SPOPlus,
@@ -56,6 +56,7 @@ class DifferentiableDecisionMaker(DecisionMaker):
 
     Supports multiple loss functions including:
     - Traditional losses: MSE, MAE, objective, regret
+    - SALT, the solve-free cost-sensitive regression loss (see `pydflt.utils.salt`)
     - PyEPO differentiable losses: SPOPlus, perturbedOpt, perturbedFenchelYoung, etc.
     - PyEPO contrastive losses: NCE, contrastiveMAP (using the problem's solution pool)
     - Smooth loss for quadratic decision models
@@ -71,6 +72,7 @@ class DifferentiableDecisionMaker(DecisionMaker):
     allowed_losses: ClassVar[list[str]] = [
         "mse",
         "mae",
+        "SALT",
         "objective",
         "regret",
         "cave",
@@ -140,7 +142,7 @@ class DifferentiableDecisionMaker(DecisionMaker):
             residual_SAA_scenarios (int): Number of scenarios for residual SAA. Defaults to 1.
             track_init_time (bool): If True, store the initialization time in `self.init_time`. Defaults to False.
             loss_function_kwargs (dict | None): Keyword arguments for the loss function, e.g. `threshold` for
-                'lava', or constructor arguments of a PyEPO loss such as `n_samples` and `sigma` for
+                'lava', `base_loss`, `scale_invariant` and `asymmetric` for 'SALT', or constructor arguments of a PyEPO loss such as `n_samples` and `sigma` for
                 'perturbedFenchelYoung'. Defaults to None (no arguments).
         """
         super().__init__(
@@ -191,6 +193,11 @@ class DifferentiableDecisionMaker(DecisionMaker):
             self.loss_function = torch.nn.MSELoss()
         elif self.loss_function_str == "mae":
             self.loss_function = torch.nn.L1Loss()
+        elif self.loss_function_str == "SALT":
+            self.loss_function = SALT(self.decision_model, **kwargs)
+            if self.loss_function.asymmetric_sensitivity:
+                # The ranges must be on the same scale as the costs that SALT compares
+                add_sensitivity_to_data(self.problem, normalized=self.loss_function.scale_invariant, batch_size=self.batch_size)
         elif self.loss_function_str == "cave":
             add_binding_constraints_to_data(self.problem, self.batch_size)
             self.loss_function = InnerConeAlignedCosine(self.problem.opt_model)
@@ -270,6 +277,8 @@ class DifferentiableDecisionMaker(DecisionMaker):
         else:
             decisions_batch = None
         # Compute losses
+        if self.loss_function_str == "SALT" and self.loss_function.cost_per_instance and "cost_per_instance" not in data_batch:
+            raise ValueError("SALT with cost_per_instance=True needs the costs in the dataset under 'cost_per_instance'.")
         loss = self.get_loss(data_batch, decisions_batch, predictions_batch)
         logger_loss = loss.detach().numpy().astype(np.float32)
         loss_mean = loss.mean()
@@ -321,7 +330,7 @@ class DifferentiableDecisionMaker(DecisionMaker):
         predictions_batch = self.predict(data_batch)
 
         metrics = metrics or []
-        # used_loss only needs decisions for the losses that take them (see get_loss), e.g. not for MSE or MAE
+        # used_loss only needs decisions for the losses that take them (see get_loss), e.g. not for MSE, MAE or SALT
         needs_decisions = any(m in metrics for m in ["objective", "abs_regret", "rel_regret", "sym_rel_regret"]) or (
             "used_loss" in metrics and self.loss_function_str in DECISION_LOSSES
         )
@@ -421,6 +430,17 @@ class DifferentiableDecisionMaker(DecisionMaker):
         if self.loss_function_str == "perturbedFenchelYoung" or self.loss_function_str in CONTRASTIVE_LOSSES:
             return self.loss_function(predictions, optimal_decisions)
 
+        if self.loss_function_str == "SALT":
+            true_parameters = self.dict_to_predictions(data_batch)
+            return self.loss_function(
+                predictions,
+                true_parameters,
+                optimal_decisions,
+                costs=data_batch.get("cost_per_instance") if self.loss_function.cost_per_instance else None,
+                lower_bounds=data_batch.get("sensitivity_lb"),
+                upper_bounds=data_batch.get("sensitivity_ub"),
+            )
+
         if self.loss_function_str == "SPOPlus":
             true_parameters = self.dict_to_predictions(data_batch)
             optimal_decisions_batch = {}
@@ -431,34 +451,6 @@ class DifferentiableDecisionMaker(DecisionMaker):
             return self.loss_function(predictions, true_parameters, optimal_decisions, optimal_objectives)
 
         return NotImplementedError
-
-    def add_sensitivity_to_data(self, normalized: bool = False) -> None:
-        """
-        Pre-computes and stores objective-coefficient sensitivity ranges for all train and validation instances.
-
-        Uses `solve_batch_sensitivity` of the optimization model (LP relaxation, see `GRBPYModel`) and writes
-        the results into `self.problem.dataset` under the keys `'sensitivity_lb'` and `'sensitivity_ub'`. Test
-        instances are left at zero, since the ranges are only used in training losses.
-
-        Args:
-            normalized (bool): If True, the true parameters are scaled to unit L2 norm (per instance) before
-                computing the ranges, so the ranges are on the same scale as normalized predictions.
-                Defaults to False.
-        """
-        if not hasattr(self.problem.opt_model, "solve_batch_sensitivity"):
-            raise ValueError("Sensitivity ranges require an optimization model of type GRBPYModel.")
-        idx = self._get_train_and_val_idx()
-        idx.sort()
-        self.problem._print_message("Computing sensitivity ranges" + (" (normalized)..." if normalized else "..."))
-        for start in range(0, len(idx), self.batch_size):
-            batch_idx = idx[start : start + self.batch_size]
-            data = self.problem.read_data(batch_idx)
-            if normalized:
-                for param in self.problem.opt_model.param_to_predict_names:
-                    data[param] = functional.normalize(data[param].to(torch.float32), p=2, dim=-1)
-            sensitivity = self.problem.opt_model.solve_batch_sensitivity(data)
-            self.problem.dataset.add_data("sensitivity_lb", sensitivity["sensitivity_lb"], indices=batch_idx)
-            self.problem.dataset.add_data("sensitivity_ub", sensitivity["sensitivity_ub"], indices=batch_idx)
 
     def _flat_to_decisions_dict(self, flat_decisions: torch.Tensor) -> dict[str, torch.Tensor]:
         decisions_dict: dict[str, torch.Tensor] = {}
