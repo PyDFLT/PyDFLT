@@ -16,7 +16,7 @@ from pyepo.func.utlis import _cache_in_pass, _solve_in_pass, _solve_or_cache
 
 from pydflt.decision_makers.base import DecisionMaker
 from pydflt.problem import Problem
-from pydflt.utils.cave import InnerConeAlignedCosine
+from pydflt.utils.cave import InnerConeAlignedCosine, add_binding_constraints_to_data
 from pydflt.utils.contrastive import NCE, ContrastiveMAP
 from pydflt.utils.lava import LAVA
 
@@ -189,7 +189,7 @@ class DifferentiableDecisionMaker(DecisionMaker):
         elif self.loss_function_str == "mse":
             self.loss_function = torch.nn.MSELoss()
         elif self.loss_function_str == "cave":
-            self.add_binding_constraints_to_data()
+            add_binding_constraints_to_data(self.problem, self.batch_size)
             self.loss_function = InnerConeAlignedCosine(self.problem.opt_model)
         elif self.loss_function_str == "lava":
             threshold = kwargs.get("threshold", -0.1)
@@ -463,28 +463,6 @@ class DifferentiableDecisionMaker(DecisionMaker):
             sensitivity = self.problem.opt_model.solve_batch_sensitivity(data)
             self.problem.dataset.add_data("sensitivity_lb", sensitivity["sensitivity_lb"], indices=batch_idx)
             self.problem.dataset.add_data("sensitivity_ub", sensitivity["sensitivity_ub"], indices=batch_idx)
-
-    def add_binding_constraints_to_data(self) -> None:
-        """
-        Pre-computes and stores binding constraints for all train and validation instances.
-
-        Solves the optimization problem for each instance in the combined train+validation set
-        using `solve_batch_with_binding_constraints`, then writes the resulting constraint
-        matrices into `self.problem.dataset` under the key `'bctr'`. Any previously stored
-        `'bctr'` data is removed first. Raises `ValueError` if the optimization model does not
-        support binding constraints (`supports_binding_constraints` must be True).
-        """
-        if "bctr" in self.problem.dataset.data_dict:
-            self.problem.dataset.remove_data("bctr")
-        if not getattr(self.problem.opt_model, "supports_binding_constraints", False):
-            raise ValueError("CAVE loss requires an optimization model that supports binding constraints.")
-        idx = self._get_train_and_val_idx()
-        idx.sort()
-        for start in range(0, len(idx), self.batch_size):
-            batch_idx = idx[start : start + self.batch_size]
-            data = self.problem.read_data(batch_idx)
-            _, bctr_list = self.problem.opt_model.solve_batch_with_binding_constraints(data)
-            self.problem.dataset.add_data("bctr", bctr_list, indices=batch_idx)
 
     def add_adjacent_vertices_to_data(self) -> None:
         """
