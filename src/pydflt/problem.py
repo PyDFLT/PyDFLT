@@ -613,6 +613,30 @@ class Problem:
             for key, value in compute(self.read_data(batch_idx)).items():
                 self.dataset.add_data(key, value, indices=batch_idx)
 
+    def compute_regret(
+        self,
+        data_batch: dict[str, torch.Tensor],
+        predictions_batch: dict[str, torch.Tensor],
+    ) -> tuple[torch.Tensor, dict[str, torch.Tensor]]:
+        """
+        Solves the optimization problem for the predicted parameters and computes the absolute regret of the resulting
+        decisions per instance. Uses the stored optimal objectives when they are in `data_batch`.
+
+        Args:
+            data_batch (dict[str, torch.Tensor]): The true data of the instances.
+            predictions_batch (dict[str, torch.Tensor]): Predicted parameters for the same instances. Parameters that
+                are known (the model's extra parameters) are taken from `data_batch` when they are missing.
+
+        Returns:
+            tuple[torch.Tensor, dict[str, torch.Tensor]]: The regret per instance (1D) and the decisions.
+        """
+        parameters = dict(predictions_batch)
+        for key in self.opt_model.extra_param_names:
+            parameters.setdefault(key, data_batch[key])
+        decisions = self.opt_model.solve_batch(parameters)
+        eval_dict = self.opt_model.evaluate(data_batch, decisions, predictions_batch=predictions_batch, metrics=["abs_regret"])
+        return torch.as_tensor(eval_dict["abs_regret"]).reshape(-1), decisions
+
     def get_objective(
         self,
         data_batch: dict[str, torch.Tensor],

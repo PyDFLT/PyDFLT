@@ -1,8 +1,8 @@
+import time
 from typing import Any, ClassVar
 
 import numpy as np
 import torch
-import torch.nn.functional as functional
 from pyepo.func import (
     SPOPlus,
     blackboxOpt,
@@ -19,6 +19,7 @@ from pydflt.problem import Problem
 from pydflt.utils.cave import InnerConeAlignedCosine, add_binding_constraints_to_data
 from pydflt.utils.contrastive import NCE, ContrastiveMAP
 from pydflt.utils.lava import LAVA, add_adjacent_vertices_to_data, get_relaxed_optimal_decisions
+from pydflt.utils.salt import SALT, add_sensitivity_to_data, compute_cost_per_instance
 
 PYEPO_LOSS_FUNCTIONS = {
     "SPOPlus": SPOPlus,
@@ -55,7 +56,8 @@ class DifferentiableDecisionMaker(DecisionMaker):
     gradient-based optimization with various differentiable loss functions.
 
     Supports multiple loss functions including:
-    - Traditional losses: MSE, objective, regret
+    - Traditional losses: MSE, MAE, objective, regret
+    - SALT, the solve-free cost-sensitive regression loss (see `pydflt.utils.salt`)
     - PyEPO differentiable losses: SPOPlus, perturbedOpt, perturbedFenchelYoung, etc.
     - PyEPO contrastive losses: NCE, contrastiveMAP (using the problem's solution pool)
     - Smooth loss for quadratic decision models
@@ -70,6 +72,8 @@ class DifferentiableDecisionMaker(DecisionMaker):
 
     allowed_losses: ClassVar[list[str]] = [
         "mse",
+        "mae",
+        "SALT",
         "objective",
         "regret",
         "cave",
@@ -139,7 +143,7 @@ class DifferentiableDecisionMaker(DecisionMaker):
             residual_SAA_scenarios (int): Number of scenarios for residual SAA. Defaults to 1.
             track_init_time (bool): If True, store the initialization time in `self.init_time`. Defaults to False.
             loss_function_kwargs (dict | None): Keyword arguments for the loss function, e.g. `threshold` for
-                'lava', or constructor arguments of a PyEPO loss such as `n_samples` and `sigma` for
+                'lava', `base_loss`, `scale_invariant` and `asymmetric` for 'SALT', or constructor arguments of a PyEPO loss such as `n_samples` and `sigma` for
                 'perturbedFenchelYoung'. Defaults to None (no arguments).
         """
         super().__init__(
@@ -188,6 +192,13 @@ class DifferentiableDecisionMaker(DecisionMaker):
             self.loss_function = self.get_regret
         elif self.loss_function_str == "mse":
             self.loss_function = torch.nn.MSELoss()
+        elif self.loss_function_str == "mae":
+            self.loss_function = torch.nn.L1Loss()
+        elif self.loss_function_str == "SALT":
+            self.loss_function = SALT(self.decision_model, **kwargs)
+            if self.loss_function.asymmetric_sensitivity:
+                # The ranges must be on the same scale as the costs that SALT compares
+                add_sensitivity_to_data(self.problem, normalized=self.loss_function.scale_invariant, batch_size=self.batch_size)
         elif self.loss_function_str == "cave":
             add_binding_constraints_to_data(self.problem, self.batch_size)
             self.loss_function = InnerConeAlignedCosine(self.problem.opt_model)
@@ -267,6 +278,8 @@ class DifferentiableDecisionMaker(DecisionMaker):
         else:
             decisions_batch = None
         # Compute losses
+        if self.loss_function_str == "SALT" and self.loss_function.cost_per_instance and "cost_per_instance" not in data_batch:
+            raise ValueError("SALT with cost_per_instance=True needs the costs: call add_cost_per_instance_to_data first.")
         loss = self.get_loss(data_batch, decisions_batch, predictions_batch)
         logger_loss = loss.detach().numpy().astype(np.float32)
         loss_mean = loss.mean()
@@ -318,7 +331,7 @@ class DifferentiableDecisionMaker(DecisionMaker):
         predictions_batch = self.predict(data_batch)
 
         metrics = metrics or []
-        # used_loss only needs decisions for the losses that take them (see get_loss), e.g. not for MSE
+        # used_loss only needs decisions for the losses that take them (see get_loss), e.g. not for MSE, MAE or SALT
         needs_decisions = any(m in metrics for m in ["objective", "abs_regret", "rel_regret", "sym_rel_regret"]) or (
             "used_loss" in metrics and self.loss_function_str in DECISION_LOSSES
         )
@@ -397,7 +410,7 @@ class DifferentiableDecisionMaker(DecisionMaker):
                 raise ValueError("LAVA loss requires 'adjver' in data_batch.")
             w_rel = get_relaxed_optimal_decisions(data_batch, self.decision_model.var_shapes)
             return self.loss_function(predictions, adjver, w_rel)
-        if self.loss_function_str == "mse":
+        if self.loss_function_str in ["mse", "mae"]:
             total_loss = 0
             for key in predictions_batch:
                 true_val = data_batch[key].to(torch.float).to(self.device)
@@ -418,6 +431,17 @@ class DifferentiableDecisionMaker(DecisionMaker):
         if self.loss_function_str == "perturbedFenchelYoung" or self.loss_function_str in CONTRASTIVE_LOSSES:
             return self.loss_function(predictions, optimal_decisions)
 
+        if self.loss_function_str == "SALT":
+            true_parameters = self.dict_to_predictions(data_batch)
+            return self.loss_function(
+                predictions,
+                true_parameters,
+                optimal_decisions,
+                costs=data_batch.get("cost_per_instance") if self.loss_function.cost_per_instance else None,
+                lower_bounds=data_batch.get("sensitivity_lb"),
+                upper_bounds=data_batch.get("sensitivity_ub"),
+            )
+
         if self.loss_function_str == "SPOPlus":
             true_parameters = self.dict_to_predictions(data_batch)
             optimal_decisions_batch = {}
@@ -429,33 +453,47 @@ class DifferentiableDecisionMaker(DecisionMaker):
 
         return NotImplementedError
 
-    def add_sensitivity_to_data(self, normalized: bool = False) -> None:
+    def add_cost_per_instance_to_data(
+        self,
+        predictor: torch.nn.Module,
+        relative_to_loss: bool = True,
+        mixing_weight: float = 1.0,
+        regret: torch.Tensor | None = None,
+    ) -> None:
         """
-        Pre-computes and stores objective-coefficient sensitivity ranges for all train and validation instances.
+        Computes the cost per instance (C) of the SALT loss from a baseline predictor and stores it in the dataset under
+        the key `'cost_per_instance'`, for all train and validation instances. See
+        `pydflt.utils.salt.compute_cost_per_instance` for the definition and the arguments `relative_to_loss` and
+        `mixing_weight`. The loss must be SALT with `cost_per_instance=True`.
 
-        Uses `solve_batch_sensitivity` of the optimization model (LP relaxation, see `GRBPYModel`) and writes
-        the results into `self.problem.dataset` under the keys `'sensitivity_lb'` and `'sensitivity_ub'`. Test
-        instances are left at zero, since the ranges are only used in training losses.
+        The time this takes is added to `self.init_time` and stored in `self.cost_per_instance_time`, with the part
+        spent on solves in `self.cost_per_instance_solve_time`.
 
         Args:
-            normalized (bool): If True, the true parameters are scaled to unit L2 norm (per instance) before
-                computing the ranges, so the ranges are on the same scale as normalized predictions.
-                Defaults to False.
+            predictor (torch.nn.Module): The baseline predictor.
+            relative_to_loss (bool): Divide the regret by the baseline's loss. Defaults to True.
+            mixing_weight (float): Weight of the cost against a constant 1. Defaults to 1.
+            regret (torch.Tensor | None): The baseline's regret on the train and validation instances (in sorted
+                order of their indices), to reuse solves that were already done. Defaults to None.
         """
-        if not hasattr(self.problem.opt_model, "solve_batch_sensitivity"):
-            raise ValueError("Sensitivity ranges require an optimization model of type GRBPYModel.")
-        idx = self._get_train_and_val_idx()
-        idx.sort()
-        self.problem._print_message("Computing sensitivity ranges" + (" (normalized)..." if normalized else "..."))
-        for start in range(0, len(idx), self.batch_size):
-            batch_idx = idx[start : start + self.batch_size]
-            data = self.problem.read_data(batch_idx)
-            if normalized:
-                for param in self.problem.opt_model.param_to_predict_names:
-                    data[param] = functional.normalize(data[param].to(torch.float32), p=2, dim=-1)
-            sensitivity = self.problem.opt_model.solve_batch_sensitivity(data)
-            self.problem.dataset.add_data("sensitivity_lb", sensitivity["sensitivity_lb"], indices=batch_idx)
-            self.problem.dataset.add_data("sensitivity_ub", sensitivity["sensitivity_ub"], indices=batch_idx)
+        if self.loss_function_str != "SALT" or not self.loss_function.cost_per_instance:
+            raise ValueError("The cost per instance requires the SALT loss with cost_per_instance=True.")
+        start_time = time.perf_counter()
+        idx = np.sort(self._get_train_and_val_idx())
+        data = self.problem.read_data(idx)
+        data.pop("cost_per_instance", None)  # the baseline loss is unweighted, also when costs were added before
+        with torch.no_grad():
+            predictions = self.predictions_to_dict(predictor.forward(data["features"].to(torch.float32).to(self.device)))
+        self.cost_per_instance_solve_time = 0.0
+        if regret is None:
+            regret, _ = self.problem.compute_regret(data, predictions)
+            self.cost_per_instance_solve_time = time.perf_counter() - start_time
+        with torch.no_grad():
+            baseline_loss = self.get_loss(data, None, predictions).mean(dim=-1)
+        costs = compute_cost_per_instance(regret, baseline_loss, relative_to_loss, mixing_weight)
+        self.problem.dataset.add_data("cost_per_instance", costs, indices=idx)
+        self.cost_per_instance_time = time.perf_counter() - start_time
+        self.init_time = (self.init_time or 0.0) + self.cost_per_instance_time
 
     def _flat_to_decisions_dict(self, flat_decisions: torch.Tensor) -> dict[str, torch.Tensor]:
         decisions_dict: dict[str, torch.Tensor] = {}

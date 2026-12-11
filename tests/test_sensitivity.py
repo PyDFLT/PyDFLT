@@ -2,10 +2,10 @@ import unittest
 
 import numpy as np
 import torch
-from pydflt.decision_makers.differentiable_decision_maker import DifferentiableDecisionMaker
 from pydflt.problem import Problem
 from pydflt.registries.data import get_data
 from pydflt.registries.models import make_model
+from pydflt.utils.salt import add_sensitivity_to_data
 
 
 class TestSensitivity(unittest.TestCase):
@@ -39,8 +39,7 @@ class TestSensitivity(unittest.TestCase):
         model, _ = make_model("shortest_path")
         data, _ = get_data("shortest_path", num_data=40)
         problem = Problem(data_dict=data, opt_model=model, train_ratio=0.5, val_ratio=0.25, seed=1, verbose=False)
-        decision_maker = DifferentiableDecisionMaker(problem, loss_function_str="mse", batch_size=8)
-        decision_maker.add_sensitivity_to_data(normalized=True)
+        add_sensitivity_to_data(problem, normalized=True, batch_size=8)
 
         batch = problem.read_data(problem.get_train_and_val_idx())
         name = model.param_to_predict_names[0]
