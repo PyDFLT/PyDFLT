@@ -16,7 +16,9 @@ dependencies = [
     "cvxpylayers>=0.1.6",
     "numpy>=1.26.4",
     "ortools>=9.12.4544",
-    "gurobipy>=11.0.3",
+    # gurobipy 13.0.4 and later have no wheels for Python 3.10
+    "gurobipy>=11.0.3,<13.0.4; python_version < '3.11'",
+    "gurobipy>=11.0.3; python_version >= '3.11'",
     "pyepo~=0.3.9",
     "pyyaml>=6.0.2",  # PyYAML is same package
     "tomli>=2.0.1",
