@@ -94,6 +94,8 @@ class SALT(nn.Module):
     `pydflt.utils.experiments`. SALT with C is called C-SALT.
 
     The asymmetric component assumes binary decisions (each coordinate of the optimal decision is 0 or 1).
+    It could also work with non-binary variables (penalizing when upper/lower variable bound is attained), but that
+    functionality is not implemented here.
 
     Args:
         optmodel (OptimizationModel): The optimization model, used for its model sense.
