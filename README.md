@@ -26,7 +26,7 @@ If you use PyDFLT in your work, please cite the software. Citation metadata is m
   author  = {Noah Schutte and Kim {van den Houten} and Grigorii Veviurko},
   title   = {{PyDFLT}: A {Python}-based Decision-Focused Learning Toolbox},
   year    = {2026},
-  version = {0.1.1},
+  version = {0.2.0},
   doi     = {10.5281/zenodo.20177131},
   url     = {https://github.com/PyDFLT/PyDFLT}
 }
@@ -67,6 +67,10 @@ Then, open docs/build/html/api/src.html in a browser to view the created docs.
 *Sufficient Decision Proxies for Decision-Focused Learning*, IJCAI 2026 by Noah Schutte, Krzysztof Postek, Grigorii Veviurko, and Neil Yorke-Smith
 
 **Running the experiments:** See [`experiments/sufficient-decision-proxies-ijcai2026/REPRODUCE.md`](experiments/sufficient-decision-proxies-ijcai2026/REPRODUCE.md) for the exact run commands per problem (portfolio, WSMC, PTSP). The code was published with `v0.1.1` and tag [`sufficient-decision-proxies-ijcai2026`](https://github.com/PyDFLT/PyDFLT/tree/sufficient-decision-proxies-ijcai2026). Code is also archived on Zenodo (https://doi.org/10.5281/zenodo.20177132).
+
+*Scalable Decision-Focused Learning through Cost-Sensitive Regression*, AAAI 2027 by Noah Schutte, Senne Berden, Tias Guns, Krzysztof Postek, and Neil Yorke-Smith
+
+**Running the experiments:** See [`experiments/cost-sensitive-regression-aaai2027/REPRODUCE.md`](experiments/cost-sensitive-regression-aaai2027/REPRODUCE.md) for the run commands per experiment, the result files behind the figures and tables, and the plot scripts. The SALT loss is in [`src/pydflt/utils/salt.py`](src/pydflt/utils/salt.py). The code was published with `v0.2.0` and tag [`cost-sensitive-regression-aaai2027`](https://github.com/PyDFLT/PyDFLT/tree/cost-sensitive-regression-aaai2027).
 
 ### References
 
