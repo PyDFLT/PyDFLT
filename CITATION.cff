@@ -23,8 +23,8 @@ authors:
 repository-code: "https://github.com/PyDFLT/PyDFLT"
 url: "https://pydflt.github.io/documentation"
 license: MIT
-version: "0.1.1"
-date-released: "2026-05-14"
+version: "0.2.0"
+date-released: "2026-12-12"
 doi: "10.5281/zenodo.20177131"
 keywords:
   - decision-focused learning
