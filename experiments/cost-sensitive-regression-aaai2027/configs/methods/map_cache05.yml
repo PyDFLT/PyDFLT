@@ -1,0 +1,11 @@
+# MAP initialized with MSE, solving 5% of the instances and using the solution cache otherwise, also at
+# validation.
+_mse_pretraining: true
+decision_maker:
+  loss_function_str: contrastiveMAP
+problem:
+  pyepo_solve_ratio: 0.05
+  cache_at_val: true
+runner:
+  main_metric: abs_regret
+  val_metrics: [abs_regret, mse, mse_norm, mae_norm]

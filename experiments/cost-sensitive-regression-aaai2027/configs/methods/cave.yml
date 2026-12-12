@@ -1,0 +1,6 @@
+# CaVE, initialized with MSE.
+_mse_pretraining: true
+decision_maker:
+  loss_function_str: cave
+runner:
+  min_delta_early_stop: 0.01

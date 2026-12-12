@@ -1,0 +1,8 @@
+# spo_plus_trainval with learning rate 0.1.
+_mse_pretraining: true
+_train_on_validation: true
+decision_maker:
+  loss_function_str: SPOPlus
+  learning_rate: 0.1
+runner:
+  save_best: false
