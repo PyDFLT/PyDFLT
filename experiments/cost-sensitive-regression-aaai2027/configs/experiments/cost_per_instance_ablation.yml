@@ -1,0 +1,8 @@
+# Cost-per-instance validation (appendix): our cost-per-instance component against the weights of Lawless and
+# Zhou with mixing weights 0.2 to 1, on plain MSE.
+seeds: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+methods: &methods [mse, mse-C, mse-L0.2, mse-L0.4, mse-L0.6, mse-L0.8, mse-L1]
+runs:
+  - {problem: shortest_path, sizes: [5], methods: *methods}
+  - {problem: knapsack, sizes: [32], methods: *methods}
+  - {problem: tsp, sizes: [20], methods: *methods}

@@ -1,0 +1,8 @@
+# SPO+ as in the main scale experiment: initialized with MSE, trained on the training and validation instances,
+# without model selection (the last model is used).
+_mse_pretraining: true
+_train_on_validation: true
+decision_maker:
+  loss_function_str: SPOPlus
+runner:
+  save_best: false

@@ -1,0 +1,6 @@
+# SPO+ initialized with MSE, solving only from the solution cache (pyepo_solve_ratio 0).
+_mse_pretraining: true
+decision_maker:
+  loss_function_str: SPOPlus
+problem:
+  pyepo_solve_ratio: 0

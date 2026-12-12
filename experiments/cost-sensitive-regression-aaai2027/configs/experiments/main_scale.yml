@@ -1,0 +1,20 @@
+# Main scale experiment (Fig. 4): SALT and C-SALT against the baselines on knapsack, TSP and CVRP of growing size.
+# T chooses the base loss at the smallest size of each problem (it chose MSE for knapsack and MAE for TSP and CVRP on
+# every seed); the larger sizes use that base loss. C-SALT at the larger sizes starts from the trained SALT model
+# (chain_cost_per_instance), so the SALT training is counted in its runtime instead of being repeated.
+seeds: [0, 1, 2]
+baselines: [mse, spo_plus_trainval, spo_plus_trainval_lr01, spo_plus_relax, spo_plus_cache00, spo_plus_cache05,
+            map_cache00, map_cache05, cave, lava]
+chain_cost_per_instance: [mse-SA, mae-SA]
+runs:
+  - {problem: knapsack_100, methods: [tailored-SA, tailored-CSA]}
+  - {problem: knapsack_250, methods: [mse-SA]}
+  - {problem: knapsack_500, methods: [mse-SA]}
+  - {problem: knapsack_1000, methods: [mse-SA]}
+  - {problem: tsp_100, methods: [tailored-SA, tailored-CSA]}
+  - {problem: tsp_250, methods: [mae-SA]}
+  - {problem: tsp_500, methods: [mae-SA]}
+  - {problem: tsp_1000, methods: [mae-SA]}
+  - {problem: cvrp_20, methods: [tailored-SA, tailored-CSA]}
+  - {problem: cvrp_30, methods: [mae-SA]}
+  - {problem: cvrp_40, methods: [mae-SA]}

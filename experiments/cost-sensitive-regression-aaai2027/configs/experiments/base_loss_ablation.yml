@@ -1,0 +1,8 @@
+# Base loss ablation (Fig. 3): SA and CSA with MSE and with MAE on three sizes per problem, to check that the better
+# base loss does not depend on the problem size.
+seeds: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+methods: &methods [mse-SA, mae-SA, mse-CSA, mae-CSA]
+runs:
+  - {problem: shortest_path, sizes: [5, 10, 20], methods: *methods}
+  - {problem: knapsack, sizes: [32, 64, 128], methods: *methods}
+  - {problem: tsp, sizes: [20, 40, 80], methods: *methods}
