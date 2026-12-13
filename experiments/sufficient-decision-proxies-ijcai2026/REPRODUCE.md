@@ -15,6 +15,8 @@ The exact code snapshot used in the paper is archived at tag [`sufficient-decisi
 - `configs/problems/{portfolio,wsmc,ptsp}.yml` — one config per problem with the shared training and evaluation setup.
 - `configs/methods/{point,2_point,8_point,16_point,qp,pfl,residual_SAA}.yml` — one config per method; merged on top of the problem config at runtime.
 - `data/portfolio_10_{seed}.npz` — pre-generated portfolio datasets for seeds 5–14. The `wsmc` and `ptsp` datasets are generated on the fly by the in-repo data loaders.
+- `results/` — the results behind the paper's figures and tables (see `results/README.md`).
+- `plots/` — the figure and table scripts, which read `results/`.
 
 ## Prerequisites
 
@@ -82,6 +84,17 @@ For each `(method, seed)` pair, `run.py`:
 Per-experiment outputs are written under `results/` (the path comes from `runner.experiments_folder` in each problem config). When `use_wandb` is enabled, runs additionally stream to the W&B project named in the problem config. Validation and test metrics tracked: `objective`, `abs_regret`, `rel_regret`, `sym_rel_regret` (the primary metric is `abs_regret`).
 
 Note that results might be slightly different from the paper. This is due to: 1. Making the reproducibility more robust by adjusting the use of seeds in this version of the code. 2. A solver like Gurobi uses randomness that is uncontrollable, which means that each device will result in slightly different results (when there are multiple optimal decisions not always the same one is returned). Despite this results should not be significantly different, due to running 10 seeds in the experiments.
+
+## Results and plots
+
+The results of the paper are in `results/` (see `results/README.md`). The figure and table scripts read these files
+and write to `plots/output/`:
+
+```bash
+python experiments/sufficient-decision-proxies-ijcai2026/plots/fig4_test_regret.py        # Fig. 4
+python experiments/sufficient-decision-proxies-ijcai2026/plots/fig5_validation_curves.py  # Fig. 5 and its legend
+python experiments/sufficient-decision-proxies-ijcai2026/plots/tables.py                  # Tables A1 and A2 (appendix)
+```
 
 ## Citing this code
 
